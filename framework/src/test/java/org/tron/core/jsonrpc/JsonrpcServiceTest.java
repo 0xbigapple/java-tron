@@ -1,5 +1,8 @@
 package org.tron.core.jsonrpc;
 
+import static org.tron.core.jsonrpc.JsonRpcTestSupport.handleJsonRpc;
+import static org.tron.core.jsonrpc.JsonRpcTestSupport.jsonParams;
+import static org.tron.core.jsonrpc.JsonRpcTestSupport.newJsonRpcServer;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.TAG_PENDING_SUPPORT_ERROR;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.TAG_SAFE_SUPPORT_ERROR;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.isBlockTag;
@@ -7,15 +10,12 @@ import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.parseBlockNumber;
 import static org.tron.core.services.jsonrpc.JsonRpcApiUtil.parseBlockTag;
 
 import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.protobuf.ByteString;
 import com.googlecode.jsonrpc4j.JsonRpcServer;
-import com.googlecode.jsonrpc4j.ProxyUtil;
 import io.prometheus.client.CollectorRegistry;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -71,8 +71,6 @@ import org.tron.core.services.http.servlets.Util;
 import org.tron.core.services.interfaceJsonRpcOnPBFT.JsonRpcServiceOnPBFT;
 import org.tron.core.services.interfaceJsonRpcOnSolidity.JsonRpcServiceOnSolidity;
 import org.tron.core.services.jsonrpc.FullNodeJsonRpcHttpService;
-import org.tron.core.services.jsonrpc.JsonRpcErrorResolver;
-import org.tron.core.services.jsonrpc.TronJsonRpc;
 import org.tron.core.services.jsonrpc.TronJsonRpc.FilterRequest;
 import org.tron.core.services.jsonrpc.TronJsonRpc.LogFilterElement;
 import org.tron.core.services.jsonrpc.TronJsonRpcImpl;
@@ -815,7 +813,7 @@ public class JsonrpcServiceTest extends BaseTest {
 
   @Test
   public void testNullParameterWireContract() throws Exception {
-    JsonRpcServer server = newJsonRpcServer();
+    JsonRpcServer server = newJsonRpcServer(tronJsonRpc);
 
     assertMappedError(handleJsonRpc(server, "eth_getLogs", jsonParams((Object) null)),
         -32602, "invalid filter request");
@@ -885,7 +883,7 @@ public class JsonrpcServiceTest extends BaseTest {
 
   @Test
   public void testUninstallFilterLookupMisses() throws Exception {
-    JsonRpcServer server = newJsonRpcServer();
+    JsonRpcServer server = newJsonRpcServer(tronJsonRpc);
     for (String filterId : new String[] {"0xdeadbeef", "", "0x", "not-hex", "0xz"}) {
       Assert.assertFalse("filter ID: " + filterId, tronJsonRpc.uninstallFilter(filterId));
       assertBooleanResult(handleJsonRpc(server, "eth_uninstallFilter", jsonParams(filterId)),
@@ -932,7 +930,7 @@ public class JsonrpcServiceTest extends BaseTest {
 
   @Test
   public void testUninstallInstalledFiltersOverWire() throws Exception {
-    JsonRpcServer server = newJsonRpcServer();
+    JsonRpcServer server = newJsonRpcServer(tronJsonRpc);
     for (String method : new String[] {"eth_newFilter", "eth_newBlockFilter"}) {
       boolean eventFilter = "eth_newFilter".equals(method);
       JSONObject created = handleJsonRpc(server, method,
@@ -962,7 +960,7 @@ public class JsonrpcServiceTest extends BaseTest {
         () -> tronJsonRpc.getFilterLogs(filterId));
     Assert.assertEquals("filter not found", logsError.getMessage());
 
-    JsonRpcServer server = newJsonRpcServer();
+    JsonRpcServer server = newJsonRpcServer(tronJsonRpc);
     assertMappedError(handleJsonRpc(server, "eth_getFilterChanges", jsonParams(filterId)),
         -32000, "filter not found");
     assertMappedError(handleJsonRpc(server, "eth_getFilterLogs", jsonParams(filterId)),
@@ -1016,7 +1014,7 @@ public class JsonrpcServiceTest extends BaseTest {
 
   @Test
   public void testFilterFieldNullSemanticsOverWire() throws Exception {
-    JsonRpcServer server = newJsonRpcServer();
+    JsonRpcServer server = newJsonRpcServer(tronJsonRpc);
     String topic =
         "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
@@ -1049,7 +1047,7 @@ public class JsonrpcServiceTest extends BaseTest {
 
   @Test
   public void testOptionalDtoNullFieldsOverWire() throws Exception {
-    JsonRpcServer server = newJsonRpcServer();
+    JsonRpcServer server = newJsonRpcServer(tronJsonRpc);
 
     JSONObject omittedTransfer = handleJsonRpc(
         server, "buildTransaction", jsonParams(newTransferBuildArguments()));
@@ -2129,60 +2127,6 @@ public class JsonrpcServiceTest extends BaseTest {
     } finally {
       fullNodeJsonRpcHttpService.stop();
     }
-  }
-
-  private static JsonRpcServer newJsonRpcServer() {
-    ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-    Object compositeService = ProxyUtil.createCompositeServiceProxy(
-        classLoader,
-        new Object[] {tronJsonRpc},
-        new Class[] {TronJsonRpc.class},
-        true);
-    JsonRpcServer server = new JsonRpcServer(compositeService);
-    server.setErrorResolver(JsonRpcErrorResolver.INSTANCE);
-    server.setShouldLogInvocationErrors(false);
-    return server;
-  }
-
-  private static JSONObject handleJsonRpc(JsonRpcServer server, String method, JsonArray params)
-      throws Exception {
-    JsonObject request = new JsonObject();
-    request.addProperty("jsonrpc", "2.0");
-    request.addProperty("method", method);
-    request.add("params", params);
-    request.addProperty("id", 1);
-
-    ByteArrayOutputStream output = new ByteArrayOutputStream();
-    server.handleRequest(
-        new ByteArrayInputStream(request.toString().getBytes("UTF-8")), output);
-    String responseBody = output.toString("UTF-8");
-
-    Assert.assertFalse(responseBody, responseBody.contains("java."));
-    Assert.assertFalse(responseBody, responseBody.contains("NullPointerException"));
-    JSONObject response = JSON.parseObject(responseBody);
-    Assert.assertEquals("2.0", response.getString("jsonrpc"));
-    Assert.assertEquals(1, response.getIntValue("id"));
-    return response;
-  }
-
-  private static JsonArray jsonParams(Object... values) {
-    JsonArray params = new JsonArray();
-    for (Object value : values) {
-      if (value == null) {
-        params.add(JsonNull.INSTANCE);
-      } else if (value instanceof JsonElement) {
-        params.add((JsonElement) value);
-      } else if (value instanceof String) {
-        params.add((String) value);
-      } else if (value instanceof Boolean) {
-        params.add((Boolean) value);
-      } else if (value instanceof Number) {
-        params.add((Number) value);
-      } else {
-        throw new IllegalArgumentException("unsupported JSON parameter type: " + value.getClass());
-      }
-    }
-    return params;
   }
 
   private static void assertMappedError(JSONObject response, int code, String message) {

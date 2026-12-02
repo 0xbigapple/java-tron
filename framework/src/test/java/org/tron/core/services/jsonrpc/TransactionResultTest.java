@@ -11,6 +11,7 @@ import org.tron.core.Wallet;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.config.args.Args;
+import org.tron.core.services.jsonrpc.types.BlockResult;
 import org.tron.core.services.jsonrpc.types.TransactionResult;
 import org.tron.protos.Protocol;
 import org.tron.protos.contract.SmartContractOuterClass;
@@ -33,6 +34,27 @@ public class TransactionResultTest extends BaseTest {
   private static void assertQuantity(String value) {
     Assert.assertNotNull(value);
     Assert.assertTrue("not a valid QUANTITY: " + value, value.matches(QUANTITY_PATTERN));
+  }
+
+  @Test
+  public void testContractCreationValue() {
+    ByteString owner = ByteString.copyFrom(ByteArray.fromHexString(OWNER_ADDRESS));
+    SmartContractOuterClass.CreateSmartContract deployment =
+        SmartContractOuterClass.CreateSmartContract.newBuilder()
+            .setOwnerAddress(owner)
+            .setNewContract(SmartContractOuterClass.SmartContract.newBuilder()
+                .setOriginAddress(owner).setCallValue(1_000_000L))
+            .build();
+    Protocol.Transaction tx = new TransactionCapsule(deployment,
+        Protocol.Transaction.Contract.ContractType.CreateSmartContract).getInstance();
+    Protocol.Block block = Protocol.Block.newBuilder()
+        .setBlockHeader(Protocol.BlockHeader.newBuilder().setRawData(
+            Protocol.BlockHeader.raw.newBuilder().setNumber(2).setWitnessAddress(owner)))
+        .addTransactions(tx).build();
+
+    Assert.assertEquals("0xf4240", new TransactionResult(tx, wallet).getValue());
+    BlockResult result = new BlockResult(block, true, wallet);
+    Assert.assertEquals("0xf4240", ((TransactionResult) result.getTransactions()[0]).getValue());
   }
 
   @Test
